@@ -1,0 +1,102 @@
+name: CI
+
+# ONE pipeline. Every branch push runs the commit stage (Lint and Test, with the
+# acceptance smoke on the built binary); every PR does too. There is no second
+# "fast" workflow: a push to a branch with no PR must get the same signal.
+#
+# No `paths` filters: a skipped run leaves a required check pending forever.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+# Least privilege by default; every job inherits this.
+permissions:
+  contents: read
+
+# One group per BRANCH, not per ref: a push and the PR event of the same branch
+# would otherwise run the same stages twice. main is exempt from cancellation.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ (github.head_ref || github.ref) != 'refs/heads/main' }}
+
+jobs:
+  Lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          # The Makefile is part of the cache key: it holds the linter version.
+          cache-dependency-path: |
+            go.sum
+            Makefile
+      - name: Lint
+        run: make lint
+
+  Test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the coverage gate uses `git merge-base <base> HEAD`.
+          fetch-depth: 0
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+      # Build FIRST, once. Everything downstream tests this file, so a green Test
+      # means the artifact works, not merely that the sources compile.
+      - name: Build artifact
+        run: make build
+      # `-count=1` disables the test cache: with the build cache restored, a cached
+      # `ok` can never let a failure through.
+      - name: Unit tests
+        run: go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+      # The acceptance stage: the real binary, in a throwaway tree, asserting the
+      # CLI contract both ways (happy path and error exits). Seconds, not minutes.
+      - name: Acceptance smoke (built artifact)
+        run: scripts/smoke.sh bin/ec
+      # 100% of the touched lines against the merge-base. The project total is
+      # printed and never enforced: a floor on a total goes stale and then fails a
+      # green tree.
+      - name: Coverage gate
+        run: |
+          set -euo pipefail
+          if [ ! -f coverage.out ]; then
+            echo "::error::no coverage.out (the tests did not produce it)"
+            exit 1
+          fi
+          base="origin/${{ github.event.pull_request.base.ref || 'main' }}"
+          if ! git rev-parse --verify --quiet "$base" >/dev/null; then
+            base="${{ github.event.pull_request.base.ref || 'main' }}"
+          fi
+          merge_base="$(git merge-base "$base" HEAD)"
+          if [ -z "$merge_base" ]; then
+            echo "::error::no merge-base between HEAD and $base"
+            exit 1
+          fi
+          echo "diff against the merge-base $merge_base ($base)"
+          scripts/diff-coverage.sh coverage.out "$merge_base" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      # The artifact this run tested, downloadable from the run page.
+      - name: Upload artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ec-linux-amd64-${{ github.sha }}
+          path: bin/ec
+          if-no-files-found: error
+          retention-days: 14

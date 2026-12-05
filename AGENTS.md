@@ -123,3 +123,26 @@ each pane title lives in its own border, and the RESULT one carries
   No golden TUI snapshots; tmux captures are for `make smoke`.
 - New user-visible behavior updates `README.md` in the same change.
 - `NOTICE.md` must list any new path vendored from ec2.
+
+## CI and local parity
+
+One workflow (`.github/workflows/ci.yml`) runs on every branch push, every PR and
+by hand, with `concurrency` keyed on the branch and no `paths` filter:
+
+- **Lint**: `make lint` (pinned linter, `go run`).
+- **Test**: `make build` first, then the suite with `-race` and an atomic coverage
+  profile, then `scripts/smoke.sh` **on that binary** (the CLI contract, both
+  ways), then the coverage gate — 100% of the diff against the merge-base; the
+  project total is printed and never enforced — and the binary is uploaded as the
+  run's artifact.
+
+`release.yml` fires on a `v*` tag: it refuses a tag that is not reachable from the
+default branch and a version that already exists, cross-compiles with
+`CGO_ENABLED=0` and publishes `.tar.gz` files plus `checksums.txt`. Known debt: it
+rebuilds instead of promoting the artifact `Test` uploaded.
+
+Locally: `make check` (the short gate), `make pre-push` (the CI commit stage in
+CI order), `make hooks` (versioned `.githooks/`), `make watch-ci` (blocks until the
+remote verdict: 0 green, 1 red, 2 could not watch). Mutation testing is not wired
+here: there is no `scripts/mutate.sh` nor a `.mutation-allowlist`, so the rubric's
+C4 is a documented gap, not a silent one.

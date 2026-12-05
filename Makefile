@@ -12,9 +12,11 @@ GO     ?= env -u GOROOT $(GO_BIN)
 
 # Pinned so local and CI run the same linter (needs Go 1.27 export data support).
 GOLANGCI_LINT_VERSION := v2.15.0
+MUTATE_BASE ?= main
+COVER_PROFILE ?= coverage.out
 
 .DEFAULT_GOAL := help
-.PHONY: help build install uninstall fmt fmt-check vet lint test check all run fixtures smoke tidy clean
+.PHONY: help build install uninstall fmt fmt-check vet lint test check all run fixtures smoke smoke-tui tidy clean pre-push hooks init watch-ci coverage coverage-check
 
 help: ## Shows this help
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -46,7 +48,7 @@ lint: fmt-check ## gofmt + golangci-lint (pinned, always via go run)
 test: ## Runs the suite with -race
 	$(GO) test -race -count=1 ./...
 
-check: build lint test ## build + lint + test
+check: build lint test smoke ## build + lint + test + acceptance smoke
 
 all: check vet ## check + vet
 
@@ -56,7 +58,7 @@ run: ## Starts the resolver against the current repo
 fixtures: ## Regenerates testdata/playground (a repo with many conflicts)
 	./scripts/gen-fixtures.sh
 
-smoke: build ## TUI smoke test in tmux against testdata/playground
+smoke-tui: build ## TUI smoke test in tmux against testdata/playground
 	@test -d testdata/playground/.git || { echo "testdata/playground is missing - run 'make fixtures'"; exit 1; }
 	@tmux kill-session -t ec-smoke 2>/dev/null || true; \
 	tmux new-session -d -s ec-smoke -x 200 -y 50 "cd $(CURDIR)/testdata/playground && $(CURDIR)/$(BIN)"; \
@@ -65,8 +67,46 @@ smoke: build ## TUI smoke test in tmux against testdata/playground
 	tmux capture-pane -t ec-smoke -p | head -20; \
 	tmux kill-session -t ec-smoke 2>/dev/null || true
 
+# Acceptance stage on the built artifact: the CLI contract, both ways. It never
+# compiles anything itself, so CI can run it against the file it just built.
+smoke: build ## Runs the acceptance smoke on the built binary
+	@scripts/smoke.sh $(BIN)
+
 tidy: ## go mod tidy
 	$(GO) mod tidy
 
 clean: ## Deletes the build artefacts in bin/
 	rm -rf bin
+
+# The local mirror of the CI commit stage, in CI order.
+pre-push: ## Runs the CI commit stage locally (build, lint, suite, smoke, coverage)
+	@echo "==> build"
+	@$(GO) build -o $(BIN) $(PKG)
+	@$(GO) build ./...
+	@echo "==> gofmt + vet + lint"
+	@out="$$(gofmt -l $$(git ls-files '*.go'))"; if [ -n "$$out" ]; then echo "gofmt pending in:"; echo "$$out"; exit 1; fi
+	@$(GO) vet ./...
+	@$(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
+	@echo "==> test (race + coverage profile)"
+	@$(GO) test -race -count=1 -covermode=atomic -coverprofile=$(COVER_PROFILE) ./...
+	@echo "==> acceptance smoke"
+	@scripts/smoke.sh $(BIN)
+	@echo "==> coverage gate"
+	@scripts/diff-coverage.sh "$(COVER_PROFILE)" "$(MUTATE_BASE)"
+	@echo "pre-push green: commit stage + acceptance + coverage"
+
+hooks: ## Enables the versioned git hooks (core.hooksPath=.githooks)
+	@git config core.hooksPath .githooks
+	@echo "hooks: core.hooksPath=$$(git config --get core.hooksPath)"
+
+init: ## Sets up a fresh clone (hooks + toolchain + tools)
+	@scripts/init.sh
+
+watch-ci: ## Waits for the remote CI verdict (make watch-ci ARGS=123)
+	@scripts/watch-ci.sh $(ARGS)
+
+coverage: ## Coverage profile of the whole suite
+	@$(GO) test -count=1 -covermode=atomic -coverprofile=$(COVER_PROFILE) ./... > /dev/null
+
+coverage-check: coverage ## Gate: this change's DIFF at 100% (the total is printed, never enforced)
+	@scripts/diff-coverage.sh "$(COVER_PROFILE)" "$(MUTATE_BASE)"
