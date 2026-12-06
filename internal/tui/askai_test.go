@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sovengar/ec/internal/cli"
@@ -166,11 +166,11 @@ func TestAskAIResolvesTheSelectedConflict(t *testing.T) {
 		t.Fatalf("model = %q, want big", m.askAIModel)
 	}
 	m, _ = pressKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, cmd := pressKey(t, m, runeKey('j'))
+	m, _ = pressKey(t, m, runeKey('j'))
 	if m.askAIEffort != "high" {
 		t.Fatalf("effort = %q, want high", m.askAIEffort)
 	}
-	m, cmd = pressKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, cmd := pressKey(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.askAIOpen {
 		t.Fatal("confirming must close the overlay")
 	}

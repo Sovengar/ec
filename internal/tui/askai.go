@@ -123,7 +123,7 @@ func (m *model) selectAskAIHarness(index int) {
 	previousModel, previousEffort := m.askAIModel, m.askAIEffort
 	m.askAIModels, m.askAIEfforts = AgentBridge.Options(name)
 	if _, hasEffort, _ := AgentBridge.Capabilities(name); !hasEffort {
-		m.askAIModels, m.askAIEfforts = m.askAIModels, nil
+		m.askAIEfforts = nil
 		m.askAIEffort = ""
 		m.askAIEffortIdx = 0
 	}

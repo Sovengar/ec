@@ -12,6 +12,11 @@ GO     ?= env -u GOROOT $(GO_BIN)
 
 # Pinned so local and CI run the same linter (needs Go 1.27 export data support).
 GOLANGCI_LINT_VERSION := v2.15.0
+# The suite spawns real git in throwaway repos, so the runner's own git config
+# must not leak in: an ambient `merge.ff=only` turns the fixture's conflicting
+# merge into a refusal (non-zero exit, no conflict stages) and the resolver looks
+# broken. Same reason scripts/mutate.sh neutralises it.
+GIT_ENV := GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
 MUTATE_BASE ?= main
 COVER_PROFILE ?= coverage.out
 
@@ -46,7 +51,7 @@ lint: fmt-check ## gofmt + golangci-lint (pinned, always via go run)
 	$(GO) run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run
 
 test: ## Runs the suite with -race
-	$(GO) test -race -count=1 ./...
+	$(GIT_ENV) $(GO) test -race -count=1 ./...
 
 check: build lint test smoke ## build + lint + test + acceptance smoke
 
