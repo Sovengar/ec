@@ -1,6 +1,6 @@
 module github.com/sovengar/ec
 
-go 1.26.3
+go 1.27.4
 
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
